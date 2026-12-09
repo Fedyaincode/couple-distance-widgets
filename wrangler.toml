@@ -11,8 +11,8 @@ pages_build_output_dir = "./web"
 #    (либо закомментируйте секцию [[kv_namespaces]], если привязываете COUPLE_KV вручную в Settings → Bindings).
 [[kv_namespaces]]
 binding = "COUPLE_KV"
-id = "00000000000000000000000000000000"
-preview_id = "00000000000000000000000000000000"
+id = "f112a4993893482583950ab5d8b9bc12"
+preview_id = "f112a4993893482583950ab5d8b9bc12"
 
 # Секретный код пары задаётся в Cloudflare Pages → Settings → Environment variables:
 #   PAIR_CODE = ваш-секретный-код
