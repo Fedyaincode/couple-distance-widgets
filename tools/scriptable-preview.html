@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>Scriptable Preview — Couple Widget (Cloudflare KV)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  body { margin: 0; padding: 24px; background: #0b0b0f; color: #eee; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  p { color: #999; font-size: 13px; margin: 0 0 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  .slot { display: flex; flex-direction: column; gap: 8px; }
+  .slot b { font-size: 12px; color: #aaa; font-weight: 600; }
+  .w { position: relative; overflow: hidden; border-radius: 22px; display: flex; flex-direction: column; box-shadow: 0 20px 40px -10px #000; background-size: cover; background-position: center; }
+  .st { display: flex; min-width: 0; min-height: 0; box-sizing: border-box; }
+  .t { white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; line-height: 1.2; }
+  #log { margin-top: 24px; font: 12px ui-monospace, Consolas, monospace; color: #f99; white-space: pre-wrap; }
+  label { font-size: 13px; color: #ccc; margin-right: 16px; }
+</style>
+</head>
+<body>
+<h1>Предпросмотр iOS-виджета (эмуляция Scriptable API в браузере)</h1>
+<p>Запускает <code>ios/couple-widget.js</code> с мок-объектами Scriptable и эмуляцией <code>/api/state</code> + <code>/api/photo/[user]</code>.
+  Локальный запуск: <code>python tools/dev_server.py</code> → <code>http://127.0.0.1:8788/tools/scriptable-preview.html</code></p>
+<div style="margin-bottom:16px">
+  <label><input type="checkbox" id="offline" /> офлайн (проверка кэша)</label>
+  <label><input type="checkbox" id="nophoto" /> без фото</label>
+  <label>ME: <select id="me"><option value="partner1">partner1 (Фарзин)</option><option value="partner2">partner2 (Анохид)</option></select></label>
+  <button id="run">Перерисовать</button>
+</div>
+<div class="row" id="out"></div>
+<div id="log"></div>
+
+<script>
+const SIZES = { small: [158, 158], medium: [338, 158], large: [338, 354] };
+const log = (m) => (document.getElementById("log").textContent += m + "\n");
+const memFS = new Map();
+
+// ---------------- Мок Scriptable API ----------------
+class Color {
+  constructor(hex, alpha = 1) { this.hex = hex; this.alpha = alpha; }
+  get css() {
+    const h = this.hex.replace("#", "");
+    const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${this.alpha})`;
+  }
+}
+const Font = {
+  systemFont: (s) => ({ css: `400 ${s}px -apple-system, "Segoe UI", sans-serif` }),
+  mediumSystemFont: (s) => ({ css: `500 ${s}px -apple-system, "Segoe UI", sans-serif` }),
+  semiboldSystemFont: (s) => ({ css: `600 ${s}px -apple-system, "Segoe UI", sans-serif` }),
+  boldSystemFont: (s) => ({ css: `700 ${s}px -apple-system, "Segoe UI", sans-serif` }),
+  boldRoundedSystemFont: (s) => ({ css: `700 ${s}px ui-rounded, "SF Pro Rounded", -apple-system, "Segoe UI", sans-serif` }),
+};
+class Point { constructor(x, y) { this.x = x; this.y = y; } }
+class Size { constructor(w, h) { this.width = w; this.height = h; } }
+class Rect { constructor(x, y, w, h) { this.x = x; this.y = y; this.width = w; this.height = h; } }
+class LinearGradient {
+  constructor() { this.colors = []; this.locations = []; this.startPoint = new Point(0, 0); this.endPoint = new Point(0, 1); }
+  get css() {
+    const ang = Math.atan2(this.endPoint.x - this.startPoint.x, -(this.endPoint.y - this.startPoint.y)) * 180 / Math.PI;
+    return `linear-gradient(${ang}deg, ${this.colors.map((c, i) => `${c.css} ${(this.locations[i] ?? i / (this.colors.length - 1)) * 100}%`).join(", ")})`;
+  }
+}
+class Image {
+  constructor(canvas) { this.canvas = canvas; this.size = new Size(canvas.width, canvas.height); }
+  get src() { return this.canvas.toDataURL("image/jpeg", 0.9); }
+}
+class DrawContext {
+  constructor() { this.size = new Size(100, 100); this.opaque = true; this.respectScreenScale = true; this._fill = "#000"; }
+  _ctx() {
+    if (!this._c) { this._c = document.createElement("canvas"); this._c.width = this.size.width; this._c.height = this.size.height; this._g = this._c.getContext("2d"); }
+    return this._g;
+  }
+  drawImageInRect(img, r) { this._ctx().drawImage(img.canvas, r.x, r.y, r.width, r.height); }
+  setFillColor(c) { this._fill = c.css; }
+  fillRect(r) { const g = this._ctx(); g.fillStyle = this._fill; g.fillRect(r.x, r.y, r.width, r.height); }
+  getImage() { this._ctx(); return new Image(this._c); }
+}
+class Element {
+  constructor(kind) { this.kind = kind; this.children = []; this.pad = [0, 0, 0, 0]; this.dir = "row"; this.align = "flex-start"; }
+}
+class Container extends Element {
+  setPadding(t, l, b, r) { this.pad = [t, l, b, r]; }
+  addStack() { const s = new Container("stack"); this.children.push(s); return s; }
+  addText(v) { const t = new Element("text"); t.value = v; t.font = Font.systemFont(17); t.textColor = new Color("#ffffff"); t.lineLimit = 0; this.children.push(t); return t; }
+  addSpacer(n) { const s = new Element("spacer"); s.length = n; this.children.push(s); return s; }
+  addImage(img) { const i = new Element("image"); i.image = img; this.children.push(i); return i; }
+  addDate(d) { return this.addText(d.toLocaleTimeString()); }
+  layoutHorizontally() { this.dir = "row"; }
+  layoutVertically() { this.dir = "column"; }
+  topAlignContent() { this.align = "flex-start"; }
+  centerAlignContent() { this.align = "center"; }
+  bottomAlignContent() { this.align = "flex-end"; }
+}
+class ListWidget extends Container {
+  constructor() { super("widget"); this.dir = "column"; this.align = "stretch"; this.pad = [16, 16, 16, 16]; }
+  async presentSmall() {} async presentMedium() {} async presentLarge() {}
+}
+class Request {
+  constructor(url) { this.url = url; this.method = "GET"; this.headers = {}; this.response = { statusCode: 0 }; }
+  async loadJSON() {
+    if (OPTIONS.offline) throw new Error("offline (mock)");
+    if (this.url.includes("/api/state")) { this.response.statusCode = 200; return demoPayload(); }
+    const r = await fetch(this.url); this.response.statusCode = r.status; return r.json();
+  }
+  async loadImage() {
+    if (OPTIONS.offline) throw new Error("offline (mock)");
+    if (!this.url.includes("/api/photo/")) throw new Error("unexpected photo url: " + this.url);
+    const c = document.createElement("canvas"); c.width = 800; c.height = 600;
+    const g = c.getContext("2d");
+    const gr = g.createLinearGradient(0, 0, 0, 600); gr.addColorStop(0, "#3b0a1a"); gr.addColorStop(.6, "#b3264a"); gr.addColorStop(1, "#f59e8b");
+    g.fillStyle = gr; g.fillRect(0, 0, 800, 600);
+    g.fillStyle = "#ffd9c9"; g.beginPath(); g.arc(400, 360, 80, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#14090c"; g.beginPath(); g.moveTo(0, 470); g.lineTo(220, 360); g.lineTo(400, 460); g.lineTo(600, 350); g.lineTo(800, 450); g.lineTo(800, 600); g.lineTo(0, 600); g.fill();
+    g.font = "120px serif"; g.fillText("❤", 340, 220);
+    return new Image(c);
+  }
+}
+const FileManager = {
+  local: () => ({
+    documentsDirectory: () => "/docs",
+    joinPath: (a, b) => a + "/" + b,
+    fileExists: (p) => memFS.has(p) || [...memFS.keys()].some((k) => k.startsWith(p + "/")) || p === "/docs/couple-distance-widget",
+    createDirectory: () => {},
+    readString: (p) => memFS.get(p),
+    writeString: (p, s) => memFS.set(p, s),
+    readImage: (p) => memFS.get(p),
+    writeImage: (p, i) => memFS.set(p, i),
+  }),
+};
+
+let OPTIONS = {};
+function demoPayload() {
+  const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
+  return {
+    couple: { name_partner1: "Фарзин", name_partner2: "Анохид", start_date: "2025-05-15", meet_at: "2027-01-15T12:00:00+06:00" },
+    profiles: {
+      partner1: { emoji: "🧑‍💻", status_text: "Пишу для нас виджет", status_updated_at: ago(12), has_photo: !OPTIONS.nophoto, photo_updated_at: "2026-12-09T12:00:00Z", lat: 42.8746, lon: 74.5698, tz: "Asia/Bishkek" },
+      partner2: { emoji: "🥰", status_text: "Скучаю по тебе, позвони вечером", status_updated_at: ago(7), has_photo: !OPTIONS.nophoto, photo_updated_at: "2026-12-09T12:30:00Z", lat: 55.7558, lon: 37.6173, tz: "Europe/Moscow" },
+    },
+  };
+}
+
+// ---------------- Рендер дерева в DOM ----------------
+function hasFlexSpacer(node) { return node.children.some((c) => c.kind === "spacer" && c.length == null); }
+function renderNode(node, parentDir) {
+  if (node.kind === "text") {
+    const el = document.createElement("div");
+    el.className = "t";
+    el.textContent = node.value;
+    el.style.font = node.font.css;
+    el.style.color = node.textColor.css;
+    if (node.lineLimit) el.style.webkitLineClamp = node.lineLimit;
+    if (node.lineLimit === 1) { el.style.whiteSpace = "nowrap"; el.style.textOverflow = "ellipsis"; el.style.display = "block"; }
+    el.style.flexShrink = "1";
+    return el;
+  }
+  if (node.kind === "spacer") {
+    const el = document.createElement("div");
+    if (node.length == null) el.style.flex = "1 1 0";
+    else el.style.flex = `0 0 ${node.length}px`;
+    return el;
+  }
+  if (node.kind === "image") {
+    const el = document.createElement("img");
+    el.src = node.image.src;
+    const s = node.imageSize || node.image.size;
+    el.style.width = s.width + "px"; el.style.height = s.height + "px";
+    el.style.objectFit = "contain"; el.style.flex = "none";
+    el.style.borderRadius = (node.cornerRadius || 0) + "px";
+    return el;
+  }
+  const el = document.createElement("div");
+  el.className = node.kind === "widget" ? "w" : "st";
+  el.style.flexDirection = node.dir;
+  el.style.alignItems = node.align;
+  el.style.padding = `${node.pad[0]}px ${node.pad[3]}px ${node.pad[2]}px ${node.pad[1]}px`;
+  if (node.backgroundColor) el.style.background = node.backgroundColor.css;
+  if (node.backgroundGradient) el.style.background = node.backgroundGradient.css;
+  if (node.backgroundImage) el.style.backgroundImage = `url(${node.backgroundImage.src})`;
+  if (node.cornerRadius) { el.style.borderRadius = node.cornerRadius + "px"; el.style.overflow = "hidden"; }
+  if (node.borderWidth) el.style.border = `${node.borderWidth}px solid ${(node.borderColor || new Color("#000")).css}`;
+  if (node.size) { el.style.width = node.size.width + "px"; el.style.height = node.size.height + "px"; el.style.flex = "none"; }
+  if (node.kind === "stack" && hasFlexSpacer(node)) {
+    if (node.dir === parentDir) el.style.flex = "1 1 0";
+    else el.style.alignSelf = "stretch";
+  }
+  for (const ch of node.children) el.appendChild(renderNode(ch, node.dir));
+  return el;
+}
+
+async function loadWidgetSource() {
+  for (const u of ["../ios/couple-widget.js", "/couple-widget.js"]) {
+    try {
+      const r = await fetch(u, { cache: "no-cache" });
+      if (r.ok) return r.text();
+    } catch {}
+  }
+  throw new Error("Не удалось загрузить couple-widget.js");
+}
+
+async function runFamily(code, family) {
+  let captured = null;
+  const config = { widgetFamily: family, runsInWidget: true };
+  const Script = { setWidget: (w) => (captured = w), complete: () => {} };
+  const args = { widgetParameter: null };
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const fn = new AsyncFunction(
+    "Color", "Font", "Point", "Size", "Rect", "LinearGradient", "Image", "DrawContext", "ListWidget", "Request", "FileManager", "config", "Script", "args",
+    code
+  );
+  await fn(Color, Font, Point, Size, Rect, LinearGradient, Image, DrawContext, ListWidget, Request, FileManager, config, Script, args);
+  return captured;
+}
+
+async function run() {
+  document.getElementById("out").innerHTML = "";
+  document.getElementById("log").textContent = "";
+  OPTIONS = { offline: document.getElementById("offline").checked, nophoto: document.getElementById("nophoto").checked };
+  let code = await loadWidgetSource();
+  code = code
+    .replace(/(API_BASE_URL:\s*)"[^"]*"/, '$1"https://couple-widget.pages.dev"')
+    .replace(/(PAIR_CODE:\s*)"[^"]*"/, '$1"DEMO"')
+    .replace(/(ME:\s*)"[^"]*"/, `$1"${document.getElementById("me").value}"`);
+  const origWarn = console.warn;
+  console.warn = (...a) => { log("warn: " + a.join(" ")); origWarn(...a); };
+  for (const fam of ["small", "medium", "large"]) {
+    try {
+      const w = await runFamily(code, fam);
+      const slot = document.createElement("div");
+      slot.className = "slot";
+      slot.innerHTML = `<b>${fam} · ${SIZES[fam].join("×")}</b>`;
+      const el = renderNode(w);
+      el.style.width = SIZES[fam][0] + "px";
+      el.style.height = SIZES[fam][1] + "px";
+      slot.appendChild(el);
+      document.getElementById("out").appendChild(slot);
+    } catch (e) {
+      log(`[${fam}] ERROR: ${e && e.stack || e}`);
+    }
+  }
+  console.warn = origWarn;
+  log("OK: рендер завершён");
+}
+document.getElementById("run").onclick = run;
+run();
+</script>
+</body>
+</html>

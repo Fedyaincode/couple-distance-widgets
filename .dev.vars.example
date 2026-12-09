@@ -1,0 +1,3 @@
+# Переменные для локальной разработки через `npx wrangler pages dev`
+# Скопируйте этот файл в `.dev.vars` (он добавлен в .gitignore)
+PAIR_CODE=ROSE-2027

@@ -1,0 +1,19 @@
+# =====================================================================
+#  Couple Distance Widgets — конфигурация Cloudflare Pages + Workers KV
+# =====================================================================
+name = "couple-distance-widgets"
+compatibility_date = "2024-12-01"
+pages_build_output_dir = "./web"
+
+# Хранилище Workers KV:
+# 1. В Cloudflare Dashboard откройте Storage & Databases → KV → Create instance (например, "COUPLE_KV").
+# 2. Скопируйте 32-символьный Namespace ID и вставьте ниже вместо 00000000000000000000000000000000
+#    (либо закомментируйте секцию [[kv_namespaces]], если привязываете COUPLE_KV вручную в Settings → Bindings).
+[[kv_namespaces]]
+binding = "COUPLE_KV"
+id = "00000000000000000000000000000000"
+preview_id = "00000000000000000000000000000000"
+
+# Секретный код пары задаётся в Cloudflare Pages → Settings → Environment variables:
+#   PAIR_CODE = ваш-секретный-код
+# Для локального запуска (npx wrangler pages dev) скопируйте .dev.vars.example → .dev.vars

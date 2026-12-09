@@ -1,0 +1,45 @@
+{
+  "name": "Couple Distance — мы рядом",
+  "short_name": "Couple",
+  "description": "Парные виджеты для отношений на расстоянии",
+  "id": "./",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#14090C",
+  "theme_color": "#14090C",
+  "lang": "ru",
+  "categories": ["lifestyle", "social"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Виджет партнёра",
+      "short_name": "Виджет",
+      "url": "./?view=widget",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Обновить статус",
+      "short_name": "Статус",
+      "url": "./?action=status",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Фото дня",
+      "short_name": "Фото",
+      "url": "./?action=photo",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Обновить геолокацию",
+      "short_name": "Гео",
+      "url": "./?action=geo",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
